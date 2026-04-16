@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Emotion Recorder</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+            background: #1a1a2e;
+            color: #eee;
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            padding: 2rem;
+        }
+        h1 { margin-bottom: 1.5rem; font-size: 1.5rem; }
+        #preview {
+            width: 640px;
+            max-width: 90vw;
+            border-radius: 12px;
+            background: #000;
+            transform: scaleX(-1);
+        }
+        .controls {
+            margin-top: 1.5rem;
+            display: flex;
+            gap: 1rem;
+            align-items: center;
+        }
+        button {
+            padding: 0.75rem 2rem;
+            border: none;
+            border-radius: 8px;
+            font-size: 1rem;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+        #recordBtn {
+            background: #e94560;
+            color: white;
+        }
+        #recordBtn:hover { background: #c73e54; }
+        #recordBtn.recording {
+            background: #555;
+            animation: pulse 1.5s infinite;
+        }
+        @keyframes pulse {
+            0%, 100% { box-shadow: 0 0 0 0 rgba(233, 69, 96, 0.7); }
+            50% { box-shadow: 0 0 0 12px rgba(233, 69, 96, 0); }
+        }
+        #timer {
+            font-variant-numeric: tabular-nums;
+            font-size: 1.2rem;
+            min-width: 5rem;
+            text-align: center;
+        }
+        #status {
+            margin-top: 1rem;
+            font-size: 0.9rem;
+            color: #aaa;
+        }
+        .option-bar {
+            margin-top: 1rem;
+            display: flex;
+            gap: 0.75rem;
+            align-items: center;
+        }
+        .option-bar label {
+            font-size: 0.9rem;
+            color: #aaa;
+        }
+        .option-bar select {
+            padding: 0.4rem 0.75rem;
+            border-radius: 6px;
+            border: 1px solid #444;
+            background: #16213e;
+            color: #eee;
+            font-size: 0.9rem;
+        }
+        #recordingsList {
+            margin-top: 2rem;
+            width: 640px;
+            max-width: 90vw;
+        }
+        #recordingsList h2 { font-size: 1.1rem; margin-bottom: 0.5rem; }
+        .recording-item {
+            padding: 0.5rem 0;
+            border-bottom: 1px solid #333;
+            display: flex;
+            justify-content: space-between;
+            font-size: 0.85rem;
+            color: #aaa;
+        }
+    </style>
+</head>
+<body>
+    <h1>Emotion Recorder</h1>
+    <video id="preview" autoplay muted playsinline></video>
+    <div class="option-bar">
+        <label for="extendSelect">Extend Option:</label>
+        <select id="extendSelect">
+            <option value="none">None</option>
+        </select>
+    </div>
+    <div class="controls">
+        <button id="recordBtn">녹화 시작</button>
+        <span id="timer">00:00</span>
+    </div>
+    <div id="status"></div>
+    <div id="recordingsList">
+        <h2>저장된 녹화</h2>
+        <div id="files"></div>
+    </div>
+
+    <script>
+        const preview = document.getElementById('preview');
+        const recordBtn = document.getElementById('recordBtn');
+        const timerEl = document.getElementById('timer');
+        const statusEl = document.getElementById('status');
+        const filesEl = document.getElementById('files');
+        const extendSelect = document.getElementById('extendSelect');
+
+        async function loadExtendOptions() {
+            try {
+                const res = await fetch('/extend_options');
+                const options = await res.json();
+                options.forEach(opt => {
+                    const el = document.createElement('option');
+                    el.value = opt;
+                    el.textContent = opt;
+                    extendSelect.appendChild(el);
+                });
+            } catch (err) {
+                console.error('extend_options 로드 실패:', err);
+            }
+        }
+
+        let mediaRecorder = null;
+        let chunks = [];
+        let timerInterval = null;
+        let seconds = 0;
+
+        async function initCamera() {
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({
+                    video: true,
+                    audio: true
+                });
+                preview.srcObject = stream;
+                return stream;
+            } catch (err) {
+                statusEl.textContent = '카메라/마이크 접근 실패: ' + err.message;
+                recordBtn.disabled = true;
+            }
+        }
+
+        function updateTimer() {
+            seconds++;
+            const m = String(Math.floor(seconds / 60)).padStart(2, '0');
+            const s = String(seconds % 60).padStart(2, '0');
+            timerEl.textContent = `${m}:${s}`;
+        }
+
+        function startRecording(stream) {
+            chunks = [];
+            mediaRecorder = new MediaRecorder(stream, {
+                mimeType: 'video/webm;codecs=vp9,opus'
+            });
+
+            mediaRecorder.ondataavailable = (e) => {
+                if (e.data.size > 0) chunks.push(e.data);
+            };
+
+            mediaRecorder.onstop = async () => {
+                const blob = new Blob(chunks, { type: 'video/webm' });
+                await uploadRecording(blob);
+            };
+
+            mediaRecorder.start(1000);
+            seconds = 0;
+            timerEl.textContent = '00:00';
+            timerInterval = setInterval(updateTimer, 1000);
+
+            recordBtn.textContent = '녹화 중지';
+            recordBtn.classList.add('recording');
+            statusEl.textContent = '녹화 중...';
+        }
+
+        function stopRecording() {
+            if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+                mediaRecorder.stop();
+            }
+            clearInterval(timerInterval);
+            recordBtn.textContent = '녹화 시작';
+            recordBtn.classList.remove('recording');
+        }
+
+        async function uploadRecording(blob) {
+            statusEl.textContent = '저장 중...';
+            const formData = new FormData();
+            formData.append('video', blob, 'recording.webm');
+            formData.append('extend_option', extendSelect.value);
+
+            try {
+                const res = await fetch('/upload', { method: 'POST', body: formData });
+                const data = await res.json();
+                const sizeMB = (data.size / 1024 / 1024).toFixed(1);
+                statusEl.textContent = `저장 완료: ${data.folder}/original.webm (${sizeMB}MB)`;
+                loadRecordings();
+            } catch (err) {
+                statusEl.textContent = '저장 실패: ' + err.message;
+            }
+        }
+
+        async function loadRecordings() {
+            try {
+                const res = await fetch('/recordings');
+                const files = await res.json();
+                filesEl.innerHTML = files.map(f => {
+                    const sizeMB = (f.size / 1024 / 1024).toFixed(1);
+                    const opt = f.extend_option === 'none' ? '' : ` [${f.extend_option}]`;
+                    return `<div class="recording-item"><span>${f.name}${opt}</span><span>${sizeMB}MB</span></div>`;
+                }).join('') || '<div class="recording-item">녹화 파일 없음</div>';
+            } catch (err) {
+                filesEl.innerHTML = '';
+            }
+        }
+
+        // Init
+        let streamRef = null;
+        initCamera().then(stream => {
+            streamRef = stream;
+            loadExtendOptions();
+            loadRecordings();
+        });
+
+        recordBtn.addEventListener('click', () => {
+            if (mediaRecorder && mediaRecorder.state === 'recording') {
+                stopRecording();
+            } else if (streamRef) {
+                startRecording(streamRef);
+            }
+        });
+    </script>
+</body>
+</html>
